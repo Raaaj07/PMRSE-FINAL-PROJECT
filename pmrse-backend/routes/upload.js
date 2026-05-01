@@ -290,6 +290,8 @@ router.delete('/:fileId', authenticate, async (req, res) => {
     await EncryptedIndex.deleteMany({ file_id: fileDoc._id });
     const FileShare = require('../models/FileShare');
     await FileShare.deleteMany({ file_id: fileDoc._id });
+    const FileAccessRequest = require('../models/FileAccessRequest');
+    await FileAccessRequest.deleteMany({ file_id: fileDoc._id });
     await File.findByIdAndDelete(fileDoc._id);
 
     await logAction({

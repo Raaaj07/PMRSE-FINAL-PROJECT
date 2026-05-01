@@ -268,7 +268,7 @@ export default function SharedFiles() {
                     </tr>
                   </thead>
                   <tbody>
-                    {incomingRequests.map(req => (
+                    {incomingRequests.filter(req => req.file_id).map(req => (
                       <tr key={req._id}>
                         <td>
                           <p className="text-sm font-medium text-text-primary truncate max-w-[200px]">
@@ -335,7 +335,7 @@ export default function SharedFiles() {
                   </tr>
                 </thead>
                 <tbody>
-                  {outgoingRequests.map(req => (
+                  {outgoingRequests.filter(req => req.file_id).map(req => (
                     <React.Fragment key={req._id}>
                       <tr>
                         <td>
