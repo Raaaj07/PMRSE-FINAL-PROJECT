@@ -10,6 +10,30 @@ const { compressBuffer, decompressBuffer, extractKeywords } = require('../utils/
 const { logAction } = require('../middleware/audit');
 const fs = require('fs');
 
+// Helper: send security alert to all admins and optionally a file owner
+async function alertSecurityBreach(io, message, ownerId = null) {
+  try {
+    const admins = await User.find({ role: 'admin', is_active: true }).select('_id');
+    const targetIds = admins.map(a => a._id);
+    // Also notify the file owner if provided and not already an admin
+    if (ownerId && !targetIds.some(id => id.toString() === ownerId.toString())) {
+      targetIds.push(ownerId);
+    }
+    if (targetIds.length === 0) return;
+    const notifications = targetIds.map(uid => ({
+      user_id: uid,
+      type: 'security',
+      message,
+    }));
+    await Notification.insertMany(notifications, { ordered: false });
+    if (io) {
+      targetIds.forEach(uid => io.to(uid.toString()).emit('new_notification'));
+    }
+  } catch (err) {
+    console.error('Failed to send security alert:', err.message);
+  }
+}
+
 // Ensure bucket exists (Removed S3 init since we are running without Docker/Minio)
 
 // Use disk storage temporarily for local processing
@@ -249,6 +273,11 @@ router.get('/download/:fileId', authenticate, async (req, res) => {
         userId: req.user._id, action: 'DOWNLOAD_FILE',
         target: fileDoc.original_name, status: 'failure', detail: 'Checksum mismatch',
       });
+      await alertSecurityBreach(
+        req.io,
+        `🛑 Integrity Alert: Checksum mismatch detected for file "${fileDoc.original_name}" during download by user "${req.user.username}". Possible data tampering!`,
+        fileDoc.owner_id._id
+      );
       return res.status(500).json({ error: 'File integrity check failed (checksum mismatch)' });
     }
 
@@ -259,6 +288,11 @@ router.get('/download/:fileId', authenticate, async (req, res) => {
         userId: req.user._id, action: 'DOWNLOAD_FILE',
         target: fileDoc.original_name, status: 'warning', detail: 'RSA signature invalid',
       });
+      await alertSecurityBreach(
+        req.io,
+        `🛑 Integrity Alert: RSA signature verification failed for file "${fileDoc.original_name}" during download by user "${req.user.username}". Possible unauthorized modification!`,
+        fileDoc.owner_id._id
+      );
     }
 
     await logAction({
@@ -361,7 +395,20 @@ router.post('/download-secure/:fileId', authenticate, async (req, res) => {
     });
 
     if (!accessReq) {
-      return res.status(403).json({ error: 'Invalid authorised code or private key' });
+      // Auto-block the unauthorized user
+      await User.findByIdAndUpdate(req.user._id, { is_active: false });
+
+      await logAction({
+        userId: req.user._id, action: 'SECURE_DOWNLOAD_FILE',
+        target: fileDoc.original_name, status: 'failure',
+        detail: 'Invalid authorised code or private key — user auto-blocked',
+      });
+      await alertSecurityBreach(
+        req.io,
+        `🔴 Unauthorized Access Attempt: User "${req.user.username}" entered invalid keys for file "${fileDoc.original_name}". The user has been automatically BLOCKED. Only an admin or the file owner can unblock them.`,
+        fileDoc.owner_id._id
+      );
+      return res.status(403).json({ error: 'Invalid authorised code or private key. Your account has been blocked due to unauthorized access attempt.' });
     }
 
     // Proceed with decryption if valid

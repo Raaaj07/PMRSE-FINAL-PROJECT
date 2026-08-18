@@ -76,7 +76,7 @@ export default function OwnerDashboard() {
 
       <main className="p-4 lg:p-8 space-y-6 max-w-[1600px] mx-auto">
         <header className="mb-8">
-          <h1 className="text-3xl font-bold text-text-primary">Owner Dashboard</h1>
+          <h1 className="text-3xl font-bold text-text-primary">Karthi Dashboard</h1>
           <p className="text-text-muted mt-1">Manage your encrypted files and monitor storage.</p>
         </header>
 
@@ -166,12 +166,12 @@ export default function OwnerDashboard() {
             <div className={`glass-card p-5 relative overflow-hidden ${!otpEnabled ? 'border-amber-500/30 shadow-[0_0_20px_rgba(245,158,11,0.05)]' : 'border-emerald-500/30 shadow-[0_0_20px_rgba(16,185,129,0.05)]'}`}>
               {!otpEnabled && <div className="absolute top-0 left-0 w-1 h-full bg-amber-500" />}
               {otpEnabled && <div className="absolute top-0 left-0 w-1 h-full bg-emerald-500" />}
-              <OTPSetup 
+              <OTPSetup
                 isOtpEnabled={otpEnabled}
                 onEnabled={() => {
                   setOtpEnabled(true)
                   fetchData()
-                }} 
+                }}
                 onRevoked={() => {
                   setOtpEnabled(false)
                   fetchData()

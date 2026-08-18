@@ -23,6 +23,7 @@ const navLinks = {
     { to: '/admin',  icon: LayoutDashboard, label: 'Admin Panel' },
     { to: '/owner',  icon: Upload,          label: 'File Manager' },
     { to: '/search', icon: Search,          label: 'Search' },
+    { to: '/shared', icon: Share2,          label: 'Shared Files' },
   ],
 }
 

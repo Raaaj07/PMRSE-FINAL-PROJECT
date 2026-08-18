@@ -2,11 +2,31 @@ const router = require('express').Router();
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const User = require('../models/User');
+const Notification = require('../models/Notification');
 const { authenticate, requireRole } = require('../middleware/auth');
 const { generateRSAKeyPair, encryptPrivateKey } = require('../utils/crypto');
 const { generateOTPSecret, generateQRCode, verifyOTP } = require('../utils/otp');
 const { sendWelcomeEmail } = require('../utils/email');
 const { logAction } = require('../middleware/audit');
+
+// Helper: send security alert to all admins
+async function alertAdmins(io, message) {
+  try {
+    const admins = await User.find({ role: 'admin', is_active: true }).select('_id');
+    if (admins.length === 0) return;
+    const notifications = admins.map(a => ({
+      user_id: a._id,
+      type: 'security',
+      message,
+    }));
+    await Notification.insertMany(notifications, { ordered: false });
+    if (io) {
+      admins.forEach(a => io.to(a._id.toString()).emit('new_notification'));
+    }
+  } catch (err) {
+    console.error('Failed to alert admins:', err.message);
+  }
+}
 
 const signToken = (user, expiresIn = '8h') =>
   jwt.sign(
@@ -68,6 +88,7 @@ router.post('/login', async (req, res) => {
     const valid = await bcrypt.compare(password, user.password_hash);
     if (!valid) {
       await logAction({ userId: user._id, action: 'LOGIN', status: 'failure', detail: 'Wrong password' });
+      await alertAdmins(req.io, `⚠️ Failed login attempt for user "${user.username}" (${email}) — wrong password.`);
       return res.status(401).json({ error: 'Invalid credentials' });
     }
 
@@ -105,6 +126,7 @@ router.post('/verify-otp', async (req, res) => {
     const valid = verifyOTP(code, user.otp_secret);
     if (!valid) {
       await logAction({ userId: user._id, action: 'VERIFY_OTP', status: 'failure' });
+      await alertAdmins(req.io, `⚠️ Failed OTP verification for user "${user.username}" (${user.email}) — invalid 2FA code.`);
       return res.status(401).json({ error: 'Invalid OTP code' });
     }
 
@@ -224,6 +246,46 @@ router.patch('/users/:id/revoke-otp', authenticate, requireRole('admin'), async 
     res.json({ message: 'Two-factor authentication revoked', user });
   } catch (err) {
     res.status(500).json({ error: 'Failed to revoke OTP for user' });
+  }
+});
+
+// GET /api/auth/blocked-users — admin and owner can view blocked users
+router.get('/blocked-users', authenticate, requireRole('admin', 'owner'), async (req, res) => {
+  try {
+    const blocked = await User.find({ is_active: false })
+      .select('username email role createdAt')
+      .sort('-updatedAt');
+    res.json(blocked);
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to fetch blocked users' });
+  }
+});
+
+// PATCH /api/auth/users/:id/unblock — admin and owner can unblock a user
+router.patch('/users/:id/unblock', authenticate, requireRole('admin', 'owner'), async (req, res) => {
+  try {
+    const targetUser = await User.findById(req.params.id).select('-password_hash -otp_secret -private_key');
+    if (!targetUser) return res.status(404).json({ error: 'User not found' });
+
+    // Owners cannot unblock admin accounts
+    if (targetUser.role === 'admin' && req.user.role !== 'admin') {
+      return res.status(403).json({ error: 'Only admins can unblock other admins' });
+    }
+
+    targetUser.is_active = true;
+    await targetUser.save();
+
+    await logAction({
+      userId: req.user._id,
+      action: 'UNBLOCK_USER',
+      target: targetUser.email,
+      status: 'success',
+      detail: `User ${targetUser.username} unblocked by ${req.user.username} (${req.user.role})`,
+    });
+
+    res.json({ message: `User "${targetUser.username}" has been unblocked`, user: targetUser });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to unblock user' });
   }
 });
 

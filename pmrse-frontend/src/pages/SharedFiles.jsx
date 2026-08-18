@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
-import { Share2, Download, Trash2, ShieldAlert, FileText, Calendar, Clock, UserIcon } from 'lucide-react'
+import { Share2, Download, Trash2, ShieldAlert, ShieldBan, FileText, Calendar, Clock, UserIcon, Unlock } from 'lucide-react'
 import Navbar from '../components/Navbar'
 import api from '../api/api'
 import toast from 'react-hot-toast'
@@ -8,27 +8,30 @@ import { useAuth } from '../context/AuthContext'
 import SecureDownloadModal from '../components/SecureDownloadModal'
 
 export default function SharedFiles() {
-  const { isOwner } = useAuth()
+  const { isOwner, isAdmin } = useAuth()
   const [sharedWithMe, setSharedWithMe] = useState([])
   const [myShares, setMyShares] = useState([])
   const [incomingRequests, setIncomingRequests] = useState([])
   const [outgoingRequests, setOutgoingRequests] = useState([])
   const [loading, setLoading] = useState(true)
   const [secureDownloadFile, setSecureDownloadFile] = useState(null)
+  const [blockedUsers, setBlockedUsers] = useState([])
 
   const fetchShares = async () => {
     try {
-      if (isOwner) {
-        const [meRes, myRes, inReqRes, outReqRes] = await Promise.all([
+      if (isOwner || isAdmin) {
+        const [meRes, myRes, inReqRes, outReqRes, blockedRes] = await Promise.all([
           api.get('/share/shared-with-me'),
           api.get('/share/my-shares'),
           api.get('/share/requests/incoming'),
-          api.get('/share/requests/outgoing')
+          api.get('/share/requests/outgoing'),
+          api.get('/auth/blocked-users')
         ])
         setSharedWithMe(meRes.data)
         setMyShares(myRes.data)
         setIncomingRequests(inReqRes.data)
         setOutgoingRequests(outReqRes.data)
+        setBlockedUsers(blockedRes.data)
       } else {
         const [meRes, outReqRes] = await Promise.all([
           api.get('/share/shared-with-me'),
@@ -93,6 +96,17 @@ export default function SharedFiles() {
       }
     } catch {
       toast.error(`Failed to ${action} request`)
+    }
+  }
+
+  const handleUnblock = async (userId) => {
+    if (!window.confirm('Are you sure you want to unblock this user?')) return
+    try {
+      const { data } = await api.patch(`/auth/users/${userId}/unblock`)
+      toast.success(data.message)
+      setBlockedUsers(bu => bu.filter(u => u._id !== userId))
+    } catch {
+      toast.error('Failed to unblock user')
     }
   }
 
@@ -183,7 +197,7 @@ export default function SharedFiles() {
           )}
         </section>
 
-        {isOwner && (
+        {(isOwner || isAdmin) && (
           <section className="w-full space-y-4">
             <h2 className="text-xl font-semibold text-text-primary flex items-center gap-2">
               <Share2 className="w-5 h-5 text-accent-indigo" /> Files I've Shared
@@ -246,7 +260,7 @@ export default function SharedFiles() {
           </section>
         )}
 
-        {isOwner && (
+        {(isOwner || isAdmin) && (
           <section className="w-full space-y-4">
             <h2 className="text-xl font-semibold text-text-primary flex items-center gap-2">
               <ShieldAlert className="w-5 h-5 text-accent-amber" /> Incoming Access Requests
@@ -380,6 +394,68 @@ export default function SharedFiles() {
             </div>
           )}
         </section>
+
+        {(isOwner || isAdmin) && (
+          <section className="w-full space-y-4">
+            <h2 className="text-xl font-semibold text-text-primary flex items-center gap-2">
+              <ShieldBan className="w-5 h-5 text-rose-400" /> Blocked Users
+            </h2>
+            
+            {blockedUsers.length === 0 ? (
+              <div className="glass-card p-8 text-center border-dashed border-border-subtle flex flex-col items-center">
+                 <p className="text-text-secondary font-medium">No blocked users</p>
+                 <p className="text-text-faint text-xs mt-1">Users who attempt unauthorized access will be automatically blocked and appear here.</p>
+              </div>
+            ) : (
+              <div className="overflow-x-auto rounded-xl border border-border-subtle bg-bg-card w-full">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>User</th>
+                      <th>Email</th>
+                      <th>Role</th>
+                      <th>Joined</th>
+                      <th>Action</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {blockedUsers.map(u => (
+                      <tr key={u._id}>
+                        <td>
+                          <div className="flex items-center gap-2">
+                            <div className="w-7 h-7 rounded-full bg-rose-500/20 flex items-center justify-center text-rose-400 text-xs font-bold flex-shrink-0">
+                              {u.username?.[0]?.toUpperCase()}
+                            </div>
+                            <span className="text-sm font-medium text-text-primary">{u.username}</span>
+                          </div>
+                        </td>
+                        <td><span className="text-xs text-text-muted">{u.email}</span></td>
+                        <td>
+                          <span className={`text-[10px] uppercase font-bold px-2 py-0.5 rounded-full ${
+                            u.role === 'owner' ? 'bg-accent-indigo/20 text-accent-indigo-light' :
+                            u.role === 'admin' ? 'bg-amber-500/20 text-amber-400' :
+                            'bg-accent-cyan/20 text-accent-cyan-light'
+                          }`}>
+                            {u.role}
+                          </span>
+                        </td>
+                        <td><span className="text-xs text-text-muted">{new Date(u.createdAt).toLocaleDateString()}</span></td>
+                        <td>
+                          <button 
+                            onClick={() => handleUnblock(u._id)}
+                            className="flex items-center gap-1.5 text-xs text-emerald-400 hover:text-emerald-300 hover:bg-emerald-500/10 px-3 py-1.5 rounded-lg transition-colors font-medium border border-emerald-500/30"
+                          >
+                            <Unlock className="w-3.5 h-3.5" /> Unblock
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        )}
       </main>
 
       {secureDownloadFile && (
