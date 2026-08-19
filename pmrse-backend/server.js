@@ -28,13 +28,19 @@ const app = express();
 const server = http.createServer(app);
 
 // Dynamic CORS configuration supporting multiple client origins
+// Trailing slashes are stripped so an env var set as
+// "https://example.com/" still matches an Origin header of
+// "https://example.com" — a very easy mistake to make when pasting a URL
+// from the browser address bar into a dashboard.
+const normalizeOrigin = (o) => o.trim().replace(/\/+$/, "");
+
 const allowedOrigins = process.env.CLIENT_ORIGIN
   .split(",")
-  .map((origin) => origin.trim());
+  .map(normalizeOrigin);
 
 const corsOptions = {
   origin(origin, callback) {
-    if (!origin || allowedOrigins.includes(origin)) {
+    if (!origin || allowedOrigins.includes(normalizeOrigin(origin))) {
       return callback(null, true);
     }
     return callback(new Error(`CORS blocked for origin: ${origin}`));
