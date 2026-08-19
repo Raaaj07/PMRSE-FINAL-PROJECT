@@ -28,7 +28,11 @@ export default function UploadZone({ onUploaded }) {
 
   useEffect(() => {
     if (!user) return
-    const socket = io(import.meta.env.VITE_API_URL || 'http://localhost:5000', {
+    // If VITE_API_URL is set (e.g. frontend and backend deployed as two
+    // separate services), connect to that. Otherwise assume the backend is
+    // served from the same origin as the frontend (single combined
+    // deployment) and let socket.io connect relative to the current page.
+    const socket = io(import.meta.env.VITE_API_URL || window.location.origin, {
       query: { userId: (user._id || user.id) }
     })
 

@@ -31,7 +31,10 @@ export default function NotificationBell() {
 
   useEffect(() => {
     if (!user) return
-    const socket = io(import.meta.env.VITE_API_URL || 'http://localhost:5000', {
+    // Same reasoning as UploadZone.jsx: fall back to the current origin
+    // instead of a hardcoded localhost URL, so this also works when the
+    // frontend and backend are deployed together as a single service.
+    const socket = io(import.meta.env.VITE_API_URL || window.location.origin, {
       query: { userId: (user._id || user.id) }
     })
     socket.on('new_notification', () => {

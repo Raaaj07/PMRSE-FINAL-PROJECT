@@ -116,6 +116,28 @@ app.use("/api/share", require("./routes/share"));
 app.use("/api/admin", require("./routes/admin"));
 app.use("/api/notify", require("./routes/notify"));
 
+// ─── Serve the built frontend (single-deployment mode) ──────────────────────
+// If pmrse-frontend/dist exists (i.e. it was built as part of this deploy),
+// serve it as static files and fall back to index.html for any non-API,
+// non-file route so React Router's client-side routing works on refresh/
+// direct links (e.g. /shared, /owner). If the frontend is deployed
+// separately, this directory simply won't exist and these lines are skipped.
+const path = require("path");
+const fs = require("fs");
+const frontendDist = path.join(__dirname, "..", "pmrse-frontend", "dist");
+
+if (fs.existsSync(frontendDist)) {
+  app.use(express.static(frontendDist));
+
+  app.get(/^(?!\/api|\/health).*/, (_req, res) => {
+    res.sendFile(path.join(frontendDist, "index.html"));
+  });
+
+  console.log("🖥️  Serving frontend static build from", frontendDist);
+} else {
+  console.log("ℹ️  No frontend build found at", frontendDist, "— running API-only.");
+}
+
 // Global error handler
 app.use((err, req, res, next) => {
   console.error("Global error:", err);
