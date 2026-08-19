@@ -52,7 +52,7 @@ router.post('/register', async (req, res) => {
     if (exists) return res.status(409).json({ error: 'Username or email already in use' });
 
     const password_hash = await bcrypt.hash(password, 12);
-    const { publicKey, privateKey } = generateRSAKeyPair();
+    const { publicKey, privateKey } = await generateRSAKeyPair();
     const encryptedPrivateKey = encryptPrivateKey(privateKey);
 
     const user = await User.create({

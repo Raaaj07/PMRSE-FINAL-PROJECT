@@ -24,7 +24,7 @@ const seedAdmin = async () => {
     if (!existing) {
       const password = 'Admin@12345';
       const password_hash = await bcrypt.hash(password, 12);
-      const { publicKey, privateKey } = generateRSAKeyPair();
+      const { publicKey, privateKey } = await generateRSAKeyPair();
       const encryptedPrivateKey = encryptPrivateKey(privateKey);
 
       await User.create({
