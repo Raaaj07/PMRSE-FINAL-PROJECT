@@ -59,13 +59,11 @@ app.use(limiter);
 app.use(express.json({ limit: "100mb" }));
 app.use(express.urlencoded({ extended: true, limit: "100mb" }));
 
-// Root and Health Endpoints
-app.get("/", (_req, res) => {
-  res.status(200).json({
-    message: "P-MRSE API is running",
-  });
-});
-
+// Health Endpoints
+// (No handler for GET "/" here on purpose — once the frontend build exists,
+// "/" is served by the static-file block further down. Registering a JSON
+// handler for "/" above the static middleware would always win and hide the
+// frontend, since Express matches routes in registration order.)
 app.get("/health", (_req, res) => {
   res.status(200).json({
     ok: true,
@@ -136,6 +134,11 @@ if (fs.existsSync(frontendDist)) {
   console.log("🖥️  Serving frontend static build from", frontendDist);
 } else {
   console.log("ℹ️  No frontend build found at", frontendDist, "— running API-only.");
+  // No frontend build present (e.g. backend deployed standalone) — give "/"
+  // a friendly JSON response instead of a bare 404.
+  app.get("/", (_req, res) => {
+    res.status(200).json({ message: "P-MRSE API is running" });
+  });
 }
 
 // Global error handler
