@@ -247,10 +247,19 @@ router.post('/requests/:id/accept', authenticate, async (req, res) => {
     await accessReq.save();
 
     // Create FileShare
+    // NOTE: shared_by must be set explicitly here — findOneAndUpdate does not
+    // apply schema defaults/required fields on upsert, so without this the
+    // resulting FileShare document has no shared_by, and it silently
+    // disappears from GET /share/my-shares (FileShare.find({ shared_by })),
+    // even though the recipient's access is fully active.
     await FileShare.findOneAndUpdate(
       { file_id: accessReq.file_id._id, shared_with: accessReq.requester_id },
-      { can_download: true, expires_at: null },
-      { upsert: true, new: true }
+      {
+        shared_by: req.user._id,
+        can_download: true,
+        expires_at: null,
+      },
+      { upsert: true, new: true, setDefaultsOnInsert: true, runValidators: true }
     );
 
     await File.findByIdAndUpdate(accessReq.file_id._id, { is_shared: true });

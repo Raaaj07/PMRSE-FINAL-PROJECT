@@ -24,17 +24,24 @@ async function generateQRCode(otpauthUrl) {
 }
 
 /**
- * Verify a TOTP token against a stored base32 secret
+ * Verify a TOTP token against a stored base32 secret.
+ *
+ * SECURITY FIX: this used to append every OTP code + the raw TOTP secret
+ * to a plaintext otp.log file on every verification. That file is a
+ * direct 2FA bypass for anyone with filesystem access, and it undermines
+ * the "zero plaintext leakage" guarantee the rest of the app is built
+ * around. Nothing sensitive is logged here anymore.
+ *
+ * window: 2 allows ~1 minute of clock drift (2 steps of 30s each side),
+ * which is a safer default than the previous window of 6 (~3 minutes).
  */
 function verifyOTP(token, secret) {
   const result = speakeasy.totp.verify({
     secret,
     encoding: 'base32',
     token,
-    window: 6, // allow 3 minutes tolerance for time drift
+    window: 2,
   });
-  require('fs').appendFileSync('otp.log', `[OTP VERIFY] Time: ${new Date().toISOString()} Code: ${token} | Secret: ${secret} | Valid: ${result}\n`);
-  console.log(`[OTP VERIFY] Code: ${token} | Valid: ${result}`);
   return result;
 }
 

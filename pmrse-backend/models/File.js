@@ -8,6 +8,7 @@ const fileSchema = new mongoose.Schema({
   compressed_size:{ type: Number, required: true },
   encrypted_data: { type: Buffer, required: false },
   s3_key:         { type: String, required: false },
+  supabase_path:  { type: String, required: false },
   iv:             { type: String, required: true }, // hex
   checksum:       { type: String, required: true }, // MD5 hex of original plaintext
   rsa_signature:  { type: String, required: true }, // base64

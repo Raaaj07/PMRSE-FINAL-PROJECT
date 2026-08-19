@@ -34,16 +34,23 @@ async function alertSecurityBreach(io, message, ownerId = null) {
   }
 }
 
-// Ensure bucket exists (Removed S3 init since we are running without Docker/Minio)
-
-// Use disk storage temporarily for local processing
-const uploadDir = './temp_uploads';
-if (!fs.existsSync(uploadDir)) fs.mkdirSync(uploadDir);
+const uploadDir = 'temp/uploads';
+if (!fs.existsSync(uploadDir)) {
+  fs.mkdirSync(uploadDir, { recursive: true });
+}
 
 const upload = multer({
   storage: multer.diskStorage({
-    destination: uploadDir,
-    filename: (req, file, cb) => cb(null, Date.now() + '-' + file.originalname)
+    destination: (req, file, cb) => {
+      if (!fs.existsSync(uploadDir)) {
+        fs.mkdirSync(uploadDir, { recursive: true });
+      }
+      cb(null, uploadDir);
+    },
+    filename: (req, file, cb) => {
+      const sanitized = file.originalname.replace(/[^a-zA-Z0-9.-]/g, '_');
+      cb(null, `${Date.now()}-${sanitized}`);
+    }
   }),
   limits: { fileSize: 50 * 1024 * 1024 }, // 50 MB max
 });
@@ -130,7 +137,29 @@ async function processUpload(userId, filePath, originalName, fileType, manualKey
     const privateKeyPem = decryptPrivateKey(ownerUser.private_key);
     const rsa_signature = signRSA(checksum, privateKeyPem);
     
-    emitProgress('uploading', 80); // Step for MinIO in UI, but we store in MongoDB
+    let supabasePath = null;
+    let dbEncryptedData = encrypted;
+
+    const { supabase, storageBucket } = require('../utils/supabaseConfig');
+
+    if (supabase) {
+      supabasePath = `${userId}/${Date.now()}_${originalName.replace(/[^a-zA-Z0-9.-]/g, '_')}`;
+
+      emitProgress('uploading', 80);
+      const { data, error: uploadErr } = await supabase.storage
+        .from(storageBucket)
+        .upload(supabasePath, encrypted, {
+          contentType: 'application/octet-stream',
+          duplex: 'half'
+        });
+
+      if (uploadErr) {
+        throw uploadErr;
+      }
+      dbEncryptedData = Buffer.from([]);
+    } else {
+      emitProgress('uploading', 80);
+    }
     
     emitProgress('indexing', 90);
     const fileDoc = await File.create({
@@ -139,8 +168,8 @@ async function processUpload(userId, filePath, originalName, fileType, manualKey
       file_type: fileType,
       original_size: originalBuffer.length,
       compressed_size: compressedBuffer.length,
-      encrypted_data: encrypted, // Store directly in MongoDB since we aren't using S3
-      s3_key: null,
+      encrypted_data: dbEncryptedData,
+      supabase_path: supabasePath,
       iv,
       checksum,
       rsa_signature,
@@ -230,6 +259,13 @@ router.get('/files', authenticate, async (req, res) => {
 });
 
 // GET /api/upload/download/:fileId
+// IMPORTANT: This is the *plain* download route and is intentionally restricted
+// to the file owner (or an admin). Anyone the file has been shared with must go
+// through POST /api/upload/download-secure/:fileId and provide the
+// authorised_code + private_key that the owner issued them. Previously this
+// route also allowed any user with a FileShare(can_download:true) record to
+// download the decrypted file with zero keys, which completely bypassed the
+// app's secure key-exchange flow. That bypass has been removed below.
 router.get('/download/:fileId', authenticate, async (req, res) => {
   try {
     const fileDoc = await File.findById(req.params.fileId).populate('owner_id', 'username public_key');
@@ -239,27 +275,24 @@ router.get('/download/:fileId', authenticate, async (req, res) => {
     const isAdmin = req.user.role === 'admin';
 
     if (!isOwner && !isAdmin) {
-      // Check if file is shared with this user
-      const FileShare = require('../models/FileShare');
-      const share = await FileShare.findOne({
-        file_id: fileDoc._id,
-        shared_with: req.user._id,
-        can_download: true,
-        $or: [{ expires_at: null }, { expires_at: { $gt: new Date() } }],
+      return res.status(403).json({
+        error: 'Access denied. This file was shared with you securely — use "Secure Download" and enter the Authorised Code and Private Key the owner sent you.',
       });
-      if (!share) return res.status(403).json({ error: 'Access denied' });
     }
 
     let encryptedData = fileDoc.encrypted_data;
-    if (fileDoc.s3_key) {
-      const { GetObjectCommand } = require('@aws-sdk/client-s3');
-      const { s3Client, uploadBucket } = require('../utils/s3Config');
-      const s3Obj = await s3Client.send(new GetObjectCommand({
-        Bucket: uploadBucket,
-        Key: fileDoc.s3_key
-      }));
-      encryptedData = await s3Obj.Body.transformToByteArray();
-      encryptedData = Buffer.from(encryptedData);
+    if (fileDoc.supabase_path) {
+      const { supabase, storageBucket } = require('../utils/supabaseConfig');
+      if (!supabase) {
+        return res.status(500).json({ error: 'Supabase client is not configured' });
+      }
+      const { data, error: downloadErr } = await supabase.storage
+        .from(storageBucket)
+        .download(fileDoc.supabase_path);
+      if (downloadErr) {
+        throw downloadErr;
+      }
+      encryptedData = Buffer.from(await data.arrayBuffer());
     }
 
     // Decrypt: AES-CBC → zlib inflate
@@ -326,6 +359,14 @@ router.delete('/:fileId', authenticate, async (req, res) => {
     await FileShare.deleteMany({ file_id: fileDoc._id });
     const FileAccessRequest = require('../models/FileAccessRequest');
     await FileAccessRequest.deleteMany({ file_id: fileDoc._id });
+
+    if (fileDoc.supabase_path) {
+      const { supabase, storageBucket } = require('../utils/supabaseConfig');
+      if (supabase) {
+        await supabase.storage.from(storageBucket).remove([fileDoc.supabase_path]);
+      }
+    }
+
     await File.findByIdAndDelete(fileDoc._id);
 
     await logAction({
@@ -408,11 +449,27 @@ router.post('/download-secure/:fileId', authenticate, async (req, res) => {
         `🔴 Unauthorized Access Attempt: User "${req.user.username}" entered invalid keys for file "${fileDoc.original_name}". The user has been automatically BLOCKED. Only an admin or the file owner can unblock them.`,
         fileDoc.owner_id._id
       );
-      return res.status(403).json({ error: 'Invalid authorised code or private key. Your account has been blocked due to unauthorized access attempt.' });
+      return res.status(403).json({
+        error: 'Invalid authorised code or private key. Your account has been blocked due to unauthorized access attempt.',
+        account_deactivated: true,
+      });
     }
 
     // Proceed with decryption if valid
     let encryptedData = fileDoc.encrypted_data;
+    if (fileDoc.supabase_path) {
+      const { supabase, storageBucket } = require('../utils/supabaseConfig');
+      if (!supabase) {
+        return res.status(500).json({ error: 'Supabase client is not configured' });
+      }
+      const { data, error: downloadErr } = await supabase.storage
+        .from(storageBucket)
+        .download(fileDoc.supabase_path);
+      if (downloadErr) {
+        throw downloadErr;
+      }
+      encryptedData = Buffer.from(await data.arrayBuffer());
+    }
     const decrypted = decryptAES(encryptedData, fileDoc.iv);
     const decompressed = decompressBuffer(decrypted);
 

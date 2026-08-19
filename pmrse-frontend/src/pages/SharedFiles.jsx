@@ -51,22 +51,11 @@ export default function SharedFiles() {
     fetchShares()
   }, [])
 
-  const handleDownload = async (file) => {
-    try {
-      const response = await api.get(`/upload/download/${file._id}`, { responseType: 'blob' })
-      const url = window.URL.createObjectURL(new Blob([response.data]))
-      const a = document.createElement('a')
-      a.href = url
-      a.download = file.original_name
-      document.body.appendChild(a)
-      a.click()
-      a.remove()
-      window.URL.revokeObjectURL(url)
-      toast.success('Decrypted and downloaded')
-    } catch (err) {
-      toast.error('Download failed. Ensure you have permission.')
-    }
-  }
+  // NOTE: There is intentionally no "plain" download here. Files on this page
+  // were shared with you, so they must be fetched through the Secure Download
+  // flow (Authorised Code + Private Key) — see SecureDownloadModal, which is
+  // opened by the "Secure Download" button below. The backend's plain
+  // /upload/download/:fileId route only works for the file's actual owner.
 
   const handleRevoke = async (shareId) => {
     try {

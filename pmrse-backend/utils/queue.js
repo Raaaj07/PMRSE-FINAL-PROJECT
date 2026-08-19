@@ -1,8 +1,7 @@
 const { Queue, Worker, QueueEvents } = require('bullmq');
 const Redis = require('ioredis');
 const fs = require('fs');
-const { PutObjectCommand } = require('@aws-sdk/client-s3');
-const { s3Client, uploadBucket } = require('./s3Config');
+const { supabase, storageBucket } = require('./supabaseConfig');
 const File = require('../models/File');
 const EncryptedIndex = require('../models/EncryptedIndex');
 const User = require('../models/User');
@@ -38,14 +37,18 @@ const worker = new Worker('file-processing', async (job) => {
   const rsa_signature = signRSA(checksum, privateKeyPem);
   
   await job.updateProgress({ step: 'uploading', pct: 80 });
-  const s3Key = `${userId}/${Date.now()}_${originalName.replace(/[^a-zA-Z0-9.-]/g, '_')}`;
   
-  await s3Client.send(new PutObjectCommand({
-    Bucket: uploadBucket,
-    Key: s3Key,
-    Body: encrypted,
-    ContentType: 'application/octet-stream'
-  }));
+  let supabasePath = null;
+  if (supabase) {
+    supabasePath = `${userId}/${Date.now()}_${originalName.replace(/[^a-zA-Z0-9.-]/g, '_')}`;
+    const { data, error: uploadErr } = await supabase.storage
+      .from(storageBucket)
+      .upload(supabasePath, encrypted, {
+        contentType: 'application/octet-stream',
+        duplex: 'half'
+      });
+    if (uploadErr) throw uploadErr;
+  }
 
   await job.updateProgress({ step: 'indexing', pct: 90 });
   const fileDoc = await File.create({
@@ -54,8 +57,8 @@ const worker = new Worker('file-processing', async (job) => {
     file_type: fileType,
     original_size: originalBuffer.length,
     compressed_size: compressedBuffer.length,
-    encrypted_data: Buffer.from([]), // Offloaded to MinIO, keep empty. For compatibility, we'll keep the field or remove it. We'll store s3Key in iv. Wait we need iv.
-    s3_key: s3Key, // Need to ensure File schema has s3_key
+    encrypted_data: supabasePath ? Buffer.from([]) : encrypted,
+    supabase_path: supabasePath,
     iv,
     checksum,
     rsa_signature,
@@ -78,7 +81,7 @@ const worker = new Worker('file-processing', async (job) => {
   await Notification.create({
     user_id: userId,
     type: 'success',
-    message: `File "${originalName}" uploaded securely via MinIO!`,
+    message: `File "${originalName}" uploaded securely via Supabase!`,
   });
 
   await logAction({
@@ -92,7 +95,7 @@ const worker = new Worker('file-processing', async (job) => {
   fs.unlinkSync(filePath); // clean up local temp file
 
   await job.updateProgress({ step: 'complete', pct: 100 });
-  return { fileId: fileDoc._id, s3Key };
+  return { fileId: fileDoc._id, supabasePath };
 }, { connection: redisConnection });
 
 worker.on('failed', async (job, err) => {

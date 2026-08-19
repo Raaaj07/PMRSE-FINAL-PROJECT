@@ -1,85 +1,143 @@
-require('dotenv').config();
-const express = require('express');
-const cors = require('cors');
-const rateLimit = require('express-rate-limit');
-const connectDB = require('./db');
-const http = require('http');
-const { Server } = require('socket.io');
+require("dotenv").config({ path: require("path").resolve(__dirname, ".env") });
+
+const dns = require("node:dns");
+const express = require("express");
+const http = require("http");
+const cors = require("cors");
+const mongoose = require("mongoose");
+const rateLimit = require("express-rate-limit");
+const { Server } = require("socket.io");
+
+// Fixes the local DNS/SRV failure with MongoDB Atlas.
+// Set DNS_SERVERS in .env only when needed.
+if (process.env.DNS_SERVERS) {
+  dns.setServers(
+    process.env.DNS_SERVERS.split(",").map((server) => server.trim())
+  );
+}
+
+const requiredVariables = ["MONGODB_URI", "CLIENT_ORIGIN"];
+
+for (const variable of requiredVariables) {
+  if (!process.env[variable]) {
+    throw new Error(`${variable} is required in the env configuration`);
+  }
+}
 
 const app = express();
+const server = http.createServer(app);
 
-// Connect MongoDB
-connectDB();
+// Dynamic CORS configuration supporting multiple client origins
+const allowedOrigins = process.env.CLIENT_ORIGIN
+  .split(",")
+  .map((origin) => origin.trim());
+
+const corsOptions = {
+  origin(origin, callback) {
+    if (!origin || allowedOrigins.includes(origin)) {
+      return callback(null, true);
+    }
+    return callback(new Error(`CORS blocked for origin: ${origin}`));
+  },
+  credentials: true,
+  methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+  allowedHeaders: ["Content-Type", "Authorization"],
+};
+
+app.use(cors(corsOptions));
 
 // Rate limiting
 const limiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: 5000,
-  message: { error: 'Too many requests, please try again later.' },
+  message: { error: "Too many requests, please try again later." },
   standardHeaders: true,
   legacyHeaders: false,
 });
 app.use(limiter);
 
-// Middlewares
-app.use(cors({
-  origin: process.env.FRONTEND_URL || 'http://localhost:3000',
-  credentials: true,
-  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization'],
-}));
-app.use(express.json({ limit: '100mb' }));
-app.use(express.urlencoded({ extended: true, limit: '100mb' }));
+app.use(express.json({ limit: "100mb" }));
+app.use(express.urlencoded({ extended: true, limit: "100mb" }));
 
-// Routes
-// Socket.io injection
-const server = http.createServer(app);
-const io = new Server(server, {
-  cors: {
-    origin: process.env.FRONTEND_URL || 'http://localhost:3000',
-    credentials: true,
-  }
+// Root and Health Endpoints
+app.get("/", (_req, res) => {
+  res.status(200).json({
+    message: "P-MRSE API is running",
+  });
 });
 
-io.on('connection', (socket) => {
+app.get("/health", (_req, res) => {
+  res.status(200).json({
+    ok: true,
+    database: mongoose.connection.readyState === 1 ? "connected" : "disconnected",
+  });
+});
+
+app.get("/api/health", (_req, res) => {
+  res.status(200).json({
+    status: "ok",
+    timestamp: new Date().toISOString(),
+    service: "P-MRSE API",
+    database: mongoose.connection.readyState === 1 ? "connected" : "disconnected",
+  });
+});
+
+// Configure Socket.IO Server with dynamic CORS origins
+const io = new Server(server, {
+  cors: {
+    origin: allowedOrigins,
+    methods: ["GET", "POST"],
+    credentials: true,
+  },
+});
+
+io.on("connection", (socket) => {
   const userId = socket.handshake.query.userId;
   if (userId) {
     socket.join(userId);
     console.log(`🔌 Socket connected & joined room: ${userId}`);
   }
-  socket.on('disconnect', () => {
+  socket.on("disconnect", () => {
     // console.log(`🔌 Socket disconnected: ${userId}`);
   });
 });
 
-// BullMQ removed, Socket.io progress is emitted directly from upload route.
-
+// Inject Socket.IO into express requests
 app.use((req, res, next) => {
   req.io = io;
   next();
 });
 
-app.use('/api/auth', require('./routes/auth'));
-app.use('/api/upload', require('./routes/upload'));
-app.use('/api/search', require('./routes/search'));
-app.use('/api/share', require('./routes/share'));
-app.use('/api/admin', require('./routes/admin'));
-app.use('/api/notify', require('./routes/notify'));
-
-// Health check
-app.get('/api/health', (req, res) => {
-  res.json({ status: 'ok', timestamp: new Date().toISOString(), service: 'P-MRSE API' });
-});
+// Routes
+app.use("/api/auth", require("./routes/auth"));
+app.use("/api/upload", require("./routes/upload"));
+app.use("/api/search", require("./routes/search"));
+app.use("/api/share", require("./routes/share"));
+app.use("/api/admin", require("./routes/admin"));
+app.use("/api/notify", require("./routes/notify"));
 
 // Global error handler
 app.use((err, req, res, next) => {
-  console.error('Global error:', err);
+  console.error("Global error:", err);
   res.status(err.status || 500).json({
-    error: err.message || 'Internal server error',
+    error: err.message || "Internal server error",
   });
 });
 
-const PORT = process.env.PORT || 5000;
-server.listen(PORT, () => {
-  console.log(`🚀 P-MRSE API running on port ${PORT}`);
-});
+async function startServer() {
+  try {
+    // Reuse DB connection logic with seed logic from db.js
+    const connectDB = require("./db");
+    await connectDB();
+
+    const port = Number(process.env.PORT) || 5000;
+    server.listen(port, "0.0.0.0", () => {
+      console.log(`🚀 P-MRSE API running on port ${port}`);
+    });
+  } catch (error) {
+    console.error("❌ Startup error:", error.message);
+    process.exit(1);
+  }
+}
+
+startServer();
