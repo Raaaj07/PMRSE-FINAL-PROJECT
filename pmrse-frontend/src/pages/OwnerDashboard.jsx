@@ -76,7 +76,7 @@ export default function OwnerDashboard() {
 
       <main className="p-4 lg:p-8 space-y-6 max-w-[1600px] mx-auto">
         <header className="mb-8">
-          <h1 className="text-3xl font-bold text-text-primary">Karthi Dashboard</h1>
+          <h1 className="text-3xl font-bold text-text-primary">Owner's Dashboard</h1>
           <p className="text-text-muted mt-1">Manage your encrypted files and monitor storage.</p>
         </header>
 

@@ -74,7 +74,10 @@ router.post('/', authenticate, async (req, res) => {
       message: `${req.user.username} shared "${file.original_name}" with you. The owner will send you the keys privately.`,
     });
 
-    await sendShareNotification(targetUser.email, req.user.username, file.original_name).catch(() => {});
+    // Send share notification email asynchronously without blocking the response
+    sendShareNotification(targetUser.email, req.user.username, file.original_name).catch((err) => {
+      console.error('Failed to send share notification email:', err.message);
+    });
 
     await logAction({
       userId: req.user._id, action: 'SHARE_FILE',

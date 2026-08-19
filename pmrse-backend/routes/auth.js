@@ -62,7 +62,11 @@ router.post('/register', async (req, res) => {
       private_key: encryptedPrivateKey,
     });
 
-    await sendWelcomeEmail(email, username, userRole).catch(() => {});
+    // Send welcome email asynchronously without blocking the registration response
+    sendWelcomeEmail(email, username, userRole).catch((err) => {
+      console.error('Failed to send welcome email:', err.message);
+    });
+
     await logAction({ userId: user._id, action: 'REGISTER', target: email, status: 'success' });
 
     res.status(201).json({
